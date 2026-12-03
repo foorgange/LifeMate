@@ -1281,4 +1281,37 @@ CREATE TABLE `tb_voucher_order`  (
 -- Records of tb_voucher_order
 -- ----------------------------
 
+-- ----------------------------
+-- Table structure for tb_seckill_qualification
+-- ----------------------------
+DROP TABLE IF EXISTS `tb_seckill_qualification`;
+CREATE TABLE `tb_seckill_qualification`  (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `user_id` bigint(20) UNSIGNED NOT NULL COMMENT '用户id',
+  `voucher_id` bigint(20) UNSIGNED NOT NULL COMMENT '优惠券id',
+  `order_id` bigint(20) NOT NULL COMMENT '当前进行中的订单id',
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE KEY `uk_user_voucher`(`user_id`, `voucher_id`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = Compact;
+
+-- ----------------------------
+-- Table structure for tb_seckill_outbox
+-- ----------------------------
+DROP TABLE IF EXISTS `tb_seckill_outbox`;
+CREATE TABLE `tb_seckill_outbox`  (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `event_key` varchar(128) CHARACTER SET utf8mb4 COLLATE = utf8mb4_general_ci NOT NULL COMMENT '业务幂等键',
+  `topic` varchar(128) CHARACTER SET utf8mb4 COLLATE = utf8mb4_general_ci NOT NULL COMMENT '目标topic',
+  `payload` text CHARACTER SET utf8mb4 COLLATE = utf8mb4_general_ci NOT NULL COMMENT '消息内容',
+  `status` tinyint(1) UNSIGNED NOT NULL DEFAULT 0 COMMENT '0待发送，1发送中，2已发送',
+  `available_at` datetime NOT NULL COMMENT '可发送时间',
+  `retry_count` int(10) UNSIGNED NOT NULL DEFAULT 0 COMMENT '重试次数',
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE KEY `uk_event_key`(`event_key`) USING BTREE,
+  KEY `idx_status_available`(`status`, `available_at`) USING BTREE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = Compact;
+
 SET FOREIGN_KEY_CHECKS = 1;

@@ -1,5 +1,5 @@
 -- 秒杀资格判断脚本（Redis 原子执行）：库存判断 + 一人一单 + 扣库存。
--- 返回码：0=成功 1=库存不足 2=重复下单 -1=库存未初始化。
+-- 返回码：0=成功 1=库存不足 2=重复下单 3=不在活动时间窗 -1=库存未初始化。
 -- 联动：VoucherOrderServiceImpl.seckillVoucher 调用；通过后由 RocketMQ 异步落单（SeckillVoucherListener）。
 -- 1.参数列表
 --1.1.优惠券id
@@ -14,8 +14,25 @@ local orderId=ARGV[3]
 local stockKey='seckill:stock:' .. voucherId
 --2.2.订单key
 local orderKey='seckill:order:' .. voucherId
+--2.3.活动时间key
+local timeKey='seckill:time:' .. voucherId
 
 -- 3.脚本业务
+--3.0.校验活动时间窗，使用 Redis 时间避免多节点时钟偏差
+local window = redis.call('get', timeKey)
+if not window then
+    return -1
+end
+local beginTime, endTime = string.match(window, '^(%d+),(%d+)$')
+if not beginTime or not endTime then
+    return -1
+end
+local now = redis.call('TIME')
+local nowMs = now[1] * 1000 + math.floor(now[2] / 1000)
+if nowMs < tonumber(beginTime) or nowMs > tonumber(endTime) then
+    return 3
+end
+
 --3.1.判断库存是否充足
 local stock = tonumber(redis.call('get', stockKey))
 if stock == nil then

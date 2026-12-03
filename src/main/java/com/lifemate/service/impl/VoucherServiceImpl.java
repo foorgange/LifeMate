@@ -13,9 +13,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.Resource;
+import java.time.ZoneId;
 import java.util.List;
 
 import static com.lifemate.utils.RedisConstants.SECKILL_STOCK_KEY;
+import static com.lifemate.utils.RedisConstants.SECKILL_TIME_KEY;
 
 /** 优惠券服务实现：新增秒杀券时同步保存 SeckillVoucher 并写入 Redis 库存。 */
 @Service
@@ -48,6 +50,10 @@ public class VoucherServiceImpl extends ServiceImpl<VoucherMapper, Voucher> impl
         seckillVoucherService.save(seckillVoucher);
         // 保存秒杀库存到 Redis
         stringRedisTemplate.opsForValue().set(SECKILL_STOCK_KEY + voucher.getId(), voucher.getStock().toString());
+        ZoneId zone = ZoneId.systemDefault();
+        String timeWindow = voucher.getBeginTime().atZone(zone).toInstant().toEpochMilli()
+                + "," + voucher.getEndTime().atZone(zone).toInstant().toEpochMilli();
+        stringRedisTemplate.opsForValue().set(SECKILL_TIME_KEY + voucher.getId(), timeWindow);
 
     }
 }

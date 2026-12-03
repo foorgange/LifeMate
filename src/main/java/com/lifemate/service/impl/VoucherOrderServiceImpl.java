@@ -1,21 +1,26 @@
 package com.lifemate.service.impl;
 
 import cn.hutool.json.JSONUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.lifemate.dto.Result;
+import com.lifemate.entity.SeckillQualification;
 import com.lifemate.entity.VoucherOrder;
+import com.lifemate.mapper.SeckillQualificationMapper;
 import com.lifemate.mapper.VoucherOrderMapper;
+import com.lifemate.service.ISeckillOutboxService;
 import com.lifemate.service.ISeckillVoucherService;
 import com.lifemate.service.IVoucherOrderService;
 import com.lifemate.utils.RedisIdWorker;
 import com.lifemate.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.rocketmq.spring.core.RocketMQTemplate;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
@@ -24,8 +29,8 @@ import java.util.Collections;
 /**
  * 秒杀订单服务。
  *
- * <p>下单链路：Redis + Lua 原子判资格（库存充足 + 一人一单）→ RocketMQ 异步落单 →
- * 延迟消息超时关单。方案演进（DB 悲观锁 → DB 乐观锁 → Redis+Lua+MQ）详见 README。
+ * <p>下单链路：Redis + Lua 原子判资格（库存充足 + 一人一单）→ 本地事务 outbox →
+ * RocketMQ 异步落单 → 延迟消息超时关单。方案演进详见 README。
  */
 @Slf4j
 @Service
@@ -36,26 +41,42 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private static final long SECKILL_SUCCESS = 0L;
     private static final long SECKILL_STOCK_NOT_ENOUGH = 1L;
     private static final long SECKILL_DUPLICATE_ORDER = 2L;
+    private static final long SECKILL_NOT_ACTIVE = 3L;
 
     /** 秒杀资格判断脚本：原子完成库存判断、一人一单校验与 Redis 库存扣减 */
     private static final DefaultRedisScript<Long> SECKILL_SCRIPT;
+    private static final DefaultRedisScript<Long> COMPENSATE_SCRIPT;
+    private static final DefaultRedisScript<Long> CANCEL_SCRIPT;
 
     static {
         SECKILL_SCRIPT = new DefaultRedisScript<>();
         SECKILL_SCRIPT.setLocation(new ClassPathResource("seckill.lua"));
         SECKILL_SCRIPT.setResultType(Long.class);
+
+        COMPENSATE_SCRIPT = new DefaultRedisScript<>();
+        COMPENSATE_SCRIPT.setLocation(new ClassPathResource("seckill_compensate.lua"));
+        COMPENSATE_SCRIPT.setResultType(Long.class);
+
+        CANCEL_SCRIPT = new DefaultRedisScript<>();
+        CANCEL_SCRIPT.setLocation(new ClassPathResource("seckill_cancel.lua"));
+        CANCEL_SCRIPT.setResultType(Long.class);
     }
 
     @Resource
     private ISeckillVoucherService seckillVoucherService;
     @Resource
-    private RocketMQTemplate rocketMQTemplate;
-    @Resource
     private RedisIdWorker redisIdWorker;
     @Resource
     private StringRedisTemplate stringRedisTemplate;
 
+    @Resource
+    private ISeckillOutboxService outboxService;
+
+    @Resource
+    private SeckillQualificationMapper qualificationMapper;
+
     @Override
+    @Transactional
     public Result seckillVoucher(Long voucherId) {
         // 1. 获取用户 id 与预生成的雪花订单 id
         Long userId = UserHolder.getUser().getId();
@@ -80,23 +101,98 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         if (result == SECKILL_DUPLICATE_ORDER) {
             return Result.fail("不能重复下单");
         }
+        if (result == SECKILL_NOT_ACTIVE) {
+            return Result.fail("秒杀活动尚未开始或已结束");
+        }
         if (result != SECKILL_SUCCESS) {
             log.error("秒杀脚本返回未知状态码 result={} voucherId={}", result, voucherId);
             return Result.fail("秒杀失败，请稍后再试");
         }
 
-        // 4. 组装订单并投递 RocketMQ 异步落单，接口立即返回订单号
+        // 4. 组装订单并写入本地事务 outbox，由后台任务可靠投递 RocketMQ
         VoucherOrder order = new VoucherOrder();
         order.setId(orderId);
         order.setUserId(userId);
         order.setVoucherId(voucherId);
-        try {
-            rocketMQTemplate.convertAndSend("seckill-order-topic", JSONUtil.toJsonStr(order));
-        } catch (Exception e) {
-            log.error("发送 RocketMQ 消息失败，订单ID: {}", orderId, e);
-            throw new RuntimeException("发送消息失败");
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status != STATUS_COMMITTED) {
+                        compensateRedis(voucherId, userId);
+                    }
+                }
+            });
         }
+        outboxService.enqueue(
+                "order-created:" + orderId,
+                "seckill-order-topic",
+                JSONUtil.toJsonStr(order),
+                LocalDateTime.now()
+        );
         return Result.ok(orderId);
+    }
+
+    private void compensateRedis(Long voucherId, Long userId) {
+        try {
+            stringRedisTemplate.execute(
+                    COMPENSATE_SCRIPT,
+                    Collections.emptyList(),
+                    voucherId.toString(),
+                    userId.toString()
+            );
+        } catch (Exception e) {
+            log.error("秒杀 Redis 补偿失败，voucherId={} userId={}", voucherId, userId, e);
+        }
+    }
+
+    @Override
+    @Transactional
+    public void handleSeckillOrder(String payload) {
+        VoucherOrder order = JSONUtil.toBean(payload, VoucherOrder.class);
+        if (getById(order.getId()) != null) {
+            return;
+        }
+
+        SeckillQualification qualification = new SeckillQualification();
+        qualification.setUserId(order.getUserId());
+        qualification.setVoucherId(order.getVoucherId());
+        qualification.setOrderId(order.getId());
+        qualification.setCreatedAt(LocalDateTime.now());
+        qualificationMapper.insert(qualification);
+
+        save(order);
+
+        boolean stockUpdated = seckillVoucherService.update()
+                .setSql("stock = stock - 1")
+                .eq("voucher_id", order.getVoucherId())
+                .gt("stock", 0)
+                .update();
+        if (!stockUpdated) {
+            throw new IllegalStateException("秒杀数据库库存不足，orderId=" + order.getId());
+        }
+
+        outboxService.enqueue(
+                "order-timeout:" + order.getId(),
+                "order-timeout-topic",
+                String.valueOf(order.getId()),
+                LocalDateTime.now()
+        );
+    }
+
+    @Override
+    public void handleSeckillCancel(String payload) {
+        VoucherOrder order = JSONUtil.toBean(payload, VoucherOrder.class);
+        Long result = stringRedisTemplate.execute(
+                CANCEL_SCRIPT,
+                Collections.emptyList(),
+                order.getVoucherId().toString(),
+                order.getUserId().toString(),
+                order.getId().toString()
+        );
+        if (result != null && result == -1L) {
+            log.warn("关单 Redis 补偿失败，库存 key 不存在，orderId={}", order.getId());
+        }
     }
 
     /**
@@ -132,6 +228,15 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     .setSql("stock = stock + 1")
                     .eq("voucher_id", order.getVoucherId())
                     .update();
+            qualificationMapper.delete(new LambdaQueryWrapper<SeckillQualification>()
+                    .eq(SeckillQualification::getUserId, order.getUserId())
+                    .eq(SeckillQualification::getVoucherId, order.getVoucherId()));
+            outboxService.enqueue(
+                    "order-cancelled:" + order.getId(),
+                    "seckill-cancel-topic",
+                    JSONUtil.toJsonStr(order),
+                    LocalDateTime.now()
+            );
         }
         return updated;
     }

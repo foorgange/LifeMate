@@ -27,6 +27,12 @@ public class RedisConstants {
     /** 秒杀库存 */
     public static final String SECKILL_STOCK_KEY = "seckill:stock:";
 
+    /** 秒杀活动时间窗，值为 begin,end 毫秒时间戳 */
+    public static final String SECKILL_TIME_KEY = "seckill:time:";
+
+    /** 秒杀关单补偿标记 */
+    public static final String SECKILL_CANCEL_KEY = "seckill:cancelled:";
+
     /** 笔记点赞 */
     public static final String BLOG_LIKED_KEY = "blog:liked:";
 
