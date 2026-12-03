@@ -49,7 +49,7 @@ LifeMate 是一个类“大众点评”的本地生活服务平台。仓库既�
    cd LifeMate
    ```
 
-2. 创建 MySQL 数据库，并导入初始化脚本。
+2. 创建空的 MySQL 数据库，并导入初始化脚本。脚本包含 `DROP TABLE`，只能用于空库。
 
    ```bash
    mysql -u '<database-user>' -p lifemate < src/main/resources/db/lifemate.sql
@@ -84,6 +84,20 @@ LifeMate 是一个类“大众点评”的本地生活服务平台。仓库既�
 - 上传仅接受 PNG、JPG、JPEG 或 GIF，删除使用 `DELETE /upload/blog?name=...`。
 - 验证码登录成功后立即消费验证码；登出会删除当前 Redis token。
 - 支付回调尚未接入真实渠道，因此不提供公开的“标记已支付”入口。
+
+### 测试
+
+```bash
+mvn test
+```
+
+默认测试为纯单元测试，不需要 MySQL、Redis 或 RocketMQ。原有集成测试已禁用，只能在专用环境手动启用；测试不会写入源码目录。
+
+### 已知限制
+
+- 这是学习项目，不包含真实支付、退款和完整对账流程。
+- Redis 是投影数据，当前没有自动重建任务；清空后部分互动数据需要重新预热。
+- Spring Boot 2.3 已停止上游维护，依赖升级应在行为测试稳定后单独进行。
 
 ## 设计复盘
 

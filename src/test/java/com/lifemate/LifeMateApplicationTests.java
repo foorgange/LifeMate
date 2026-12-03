@@ -5,6 +5,7 @@ import com.lifemate.service.impl.ShopServiceImpl;
 import com.lifemate.utils.CacheClient;
 import com.lifemate.utils.RedisConstants;
 import com.lifemate.utils.RedisIdWorker;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.geo.Point;
@@ -21,6 +22,7 @@ import java.util.stream.Collectors;
 
 import static com.lifemate.utils.RedisConstants.SHOP_GEO_KEY;
 
+@Disabled("需要真实 MySQL/Redis/RocketMQ，仅在专用集成测试环境运行")
 @SpringBootTest
 class LifeMateApplicationTests {
     @Resource

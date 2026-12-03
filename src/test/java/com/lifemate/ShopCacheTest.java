@@ -4,6 +4,7 @@ import com.lifemate.entity.Shop;
 import com.lifemate.service.IShopService;
 import com.lifemate.utils.CacheClient;
 import com.lifemate.utils.RedisConstants;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -12,6 +13,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+@Disabled("需要真实 MySQL/Redis，仅在专用集成测试环境运行")
 @SpringBootTest
 public class ShopCacheTest {
 
