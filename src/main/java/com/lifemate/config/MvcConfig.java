@@ -1,7 +1,9 @@
 package com.lifemate.config;
 
+import com.lifemate.interceptor.AdminAuthorizationInterceptor;
 import com.lifemate.interceptor.LoginInterceptor;
 import com.lifemate.interceptor.RefreshTokenInterceptor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
@@ -18,6 +20,9 @@ public class MvcConfig implements WebMvcConfigurer {
     @Resource
     private StringRedisTemplate stringRedisTemplate;
 
+    @Value("${lifemate.admin-user-ids:}")
+    private String adminUserIds;
+
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         // token 刷新拦截器：先执行（order 0），把用户恢复到 ThreadLocal
@@ -28,11 +33,9 @@ public class MvcConfig implements WebMvcConfigurer {
                 .excludePathPatterns(
                         "/user/login",
                         "/user/code",
-                        "/upload/**",
-                        "/voucher/**",
-                        "/shop/**",
-                        "/shop-type/**",
                         "/blog/hot"
                 ).order(1);
+        registry.addInterceptor(new AdminAuthorizationInterceptor(adminUserIds))
+                .addPathPatterns("/**").order(2);
     }
 }

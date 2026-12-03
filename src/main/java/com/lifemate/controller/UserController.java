@@ -1,6 +1,7 @@
 package com.lifemate.controller;
 
 import cn.hutool.core.bean.BeanUtil;
+import com.lifemate.annotation.RateLimiter;
 import com.lifemate.dto.LoginFormDTO;
 import com.lifemate.dto.Result;
 import com.lifemate.dto.UserDTO;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
+import javax.servlet.http.HttpServletRequest;
 
 /**
  * 用户接口：验证码登录、个人信息、签到。
@@ -37,6 +39,7 @@ public class UserController {
     /**
      * 发送手机验证码
      */
+    @RateLimiter(key = "user:code", windowSeconds = 60, count = 5, dimension = "ip")
     @PostMapping("/code")
     public Result sendCode(@RequestParam("phone") String phone) {
         return userService.sendCode(phone);
@@ -45,6 +48,7 @@ public class UserController {
     /**
      * 登录功能：手机号 + 验证码，成功返回 token
      */
+    @RateLimiter(key = "user:login", windowSeconds = 60, count = 10, dimension = "ip")
     @PostMapping("/login")
     public Result login(@RequestBody LoginFormDTO loginForm) {
         return userService.login(loginForm);
@@ -54,9 +58,8 @@ public class UserController {
      * 登出功能：仅清除当前线程的用户信息（token 由前端丢弃，Redis 中令牌过期后自动失效）
      */
     @PostMapping("/logout")
-    public Result logout() {
-        UserHolder.removeUser();
-        return Result.fail("功能未完成");
+    public Result logout(HttpServletRequest request) {
+        return userService.logout(request.getHeader("authorization"));
     }
 
     @GetMapping("/me")

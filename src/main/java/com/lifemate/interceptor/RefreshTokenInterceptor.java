@@ -27,6 +27,8 @@ public class RefreshTokenInterceptor implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+        // Tomcat 会复用线程；必须先清理上一个请求残留的用户身份。
+        UserHolder.removeUser();
         // 1. 获取请求头中的 token
         String token = request.getHeader("authorization");
         if (StrUtil.isBlank(token)) {
@@ -44,5 +46,10 @@ public class RefreshTokenInterceptor implements HandlerInterceptor {
         // 4. 刷新登录有效期（滑动过期）
         stringRedisTemplate.expire(userKey, RedisConstants.LOGIN_USER_TTL, TimeUnit.MINUTES);
         return true;
+    }
+
+    @Override
+    public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
+        UserHolder.removeUser();
     }
 }

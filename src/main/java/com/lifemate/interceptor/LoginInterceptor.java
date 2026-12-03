@@ -12,8 +12,15 @@ import javax.servlet.http.HttpServletResponse;
  */
 public class LoginInterceptor implements HandlerInterceptor {
 
+    private static final String[] PUBLIC_GET_PREFIXES = {
+            "/shop/", "/voucher/", "/shop-type/"
+    };
+
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+        if (isPublicGet(request)) {
+            return true;
+        }
         // 1. 判断 ThreadLocal 中是否有用户
         if (UserHolder.getUser() == null) {
             // 2. 未登录：设置 401 并拦截
@@ -21,5 +28,18 @@ public class LoginInterceptor implements HandlerInterceptor {
             return false;
         }
         return true;
+    }
+
+    private boolean isPublicGet(HttpServletRequest request) {
+        if (!"GET".equalsIgnoreCase(request.getMethod())) {
+            return false;
+        }
+        String path = request.getRequestURI();
+        for (String prefix : PUBLIC_GET_PREFIXES) {
+            if (path.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

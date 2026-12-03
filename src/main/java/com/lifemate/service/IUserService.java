@@ -16,6 +16,9 @@ public interface IUserService extends IService<User> {
     /** 验证码登录：成功返回 token */
     Result login(LoginFormDTO loginForm);
 
+    /** 登出：删除当前 token 并清理线程用户信息 */
+    Result logout(String token);
+
     /** 签到 */
     Result sign();
 

@@ -18,8 +18,17 @@
           max-idle: 15
           min-idle: 5
           time-between-eviction-runs: 10s
+    servlet:
+      multipart:
+        max-file-size: 5MB
+        max-request-size: 10MB
     jackson:
       default-property-inclusion: non_null # JSON处理时忽略非空字段
+  lifemate:
+    # 逗号分隔的管理员用户 ID；留空表示禁止所有管理写操作。
+    admin-user-ids: ${LIFEMATE_ADMIN_USER_IDS:}
+    # 上传根目录，建议使用绝对路径。
+    upload-dir: ${LIFEMATE_UPLOAD_DIR:uploads}
   rocketmq:
     name-server: 127.0.0.1:9876
     producer:

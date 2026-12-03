@@ -4,6 +4,7 @@ import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.bean.copier.CopyOptions;
 import cn.hutool.core.lang.UUID;
 import cn.hutool.core.util.RandomUtil;
+import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.lifemate.dto.LoginFormDTO;
 import com.lifemate.dto.Result;
@@ -18,11 +19,14 @@ import com.lifemate.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.connection.BitFieldSubCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +41,14 @@ import static com.lifemate.utils.RedisConstants.USER_SIGN_KEY;
 @Slf4j
 public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IUserService {
 
+    private static final DefaultRedisScript<String> CONSUME_CODE_SCRIPT;
+
+    static {
+        CONSUME_CODE_SCRIPT = new DefaultRedisScript<>();
+        CONSUME_CODE_SCRIPT.setLocation(new ClassPathResource("consume_code.lua"));
+        CONSUME_CODE_SCRIPT.setResultType(String.class);
+    }
+
     @Resource
     private StringRedisTemplate stringRedisTemplate;
 
@@ -50,8 +62,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         String code = RandomUtil.randomNumbers(6);
         stringRedisTemplate.opsForValue().set(
                 RedisConstants.LOGIN_CODE_KEY + phone, code, RedisConstants.LOGIN_CODE_TTL, TimeUnit.MINUTES);
-        // 3. 实际项目中在此调用短信服务商发送验证码；当前仅记录日志便于联调
-        log.info("短信验证码发送成功：{}", code);
+        // 3. 实际项目中在此调用短信服务商发送验证码；学习项目直接返回成功。
         return Result.ok();
     }
 
@@ -63,8 +74,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         if (RegexUtils.isPhoneInvalid(phone)) {
             return Result.fail("手机号格式错误");
         }
-        // 2. 校验验证码
-        String cacheCode = stringRedisTemplate.opsForValue().get(RedisConstants.LOGIN_CODE_KEY + phone);
+        // 2. 原子校验并消费验证码，验证成功后立即失效
+        String cacheCode = consumeCode(phone);
         if (cacheCode == null || !cacheCode.equals(code)) {
             return Result.fail("验证码不一致，请重新输入");
         }
@@ -84,6 +95,22 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         stringRedisTemplate.expire(tokenKey, RedisConstants.LOGIN_USER_TTL, TimeUnit.MINUTES);
         // 5. 返回 token，前端后续请求通过 authorization 请求头携带
         return Result.ok(token);
+    }
+
+    String consumeCode(String phone) {
+        return stringRedisTemplate.execute(
+                CONSUME_CODE_SCRIPT,
+                Collections.singletonList(RedisConstants.LOGIN_CODE_KEY + phone)
+        );
+    }
+
+    @Override
+    public Result logout(String token) {
+        if (StrUtil.isNotBlank(token)) {
+            stringRedisTemplate.delete(RedisConstants.LOGIN_USER_KEY + token);
+        }
+        UserHolder.removeUser();
+        return Result.ok();
     }
 
     @Override
