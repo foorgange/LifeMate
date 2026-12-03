@@ -10,6 +10,7 @@ import com.lifemate.dto.UserDTO;
 import com.lifemate.entity.Blog;
 import com.lifemate.entity.Follow;
 import com.lifemate.entity.User;
+import com.lifemate.mapper.BlogLikeMapper;
 import com.lifemate.mapper.BlogMapper;
 import com.lifemate.service.IBlogService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -21,6 +22,9 @@ import com.lifemate.utils.UserHolder;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
@@ -46,6 +50,9 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
 
     @Resource
     private StringRedisTemplate stringRedisTemplate;
+
+    @Resource
+    private BlogLikeMapper blogLikeMapper;
     @Override
     public Result queryHotBlog(Integer current) {
         // 根据用户查询
@@ -63,30 +70,39 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
     }
 
     @Override
+    @Transactional
     public Result updateLike(Long id){
-        //1.获取当前用户
         Long userId = UserHolder.getUser().getId();
-        //2.判断当前用户有没有点赞
-        String key=BLOG_LIKED_KEY+id;
-        Double score = stringRedisTemplate.opsForZSet().score(key, userId.toString());
-        if(score==null) {
-            //3.如果未点赞，可以点赞
-            //3.1.数据库点赞数+1
-            boolean isSuccess = update().setSql("liked=liked+1").eq("id", id).update();
-            //3.2.保存用户到redis的set集合  zadd key value score
-            if(isSuccess){
-                stringRedisTemplate.opsForZSet().add(key,userId.toString(),System.currentTimeMillis());
+        String key = BLOG_LIKED_KEY + id;
+        boolean liked = blogLikeMapper.insertIgnore(id, userId) > 0;
+        if (liked) {
+            update().setSql("liked = liked + 1").eq("id", id).update();
+        } else {
+            int removed = blogLikeMapper.delete(id, userId);
+            if (removed == 0) {
+                return Result.ok();
             }
-        }else {
-            //4.如果已经点赞，取消点赞
-            //4.1.数据库点赞数-1
-            boolean isSuccess = update().setSql("liked=liked-1").eq("id", id).update();
-            if(isSuccess) {
-                //4.2.将用户从set集合中移除
-                stringRedisTemplate.opsForZSet().remove(key,userId.toString());
-            }
+            update().setSql("liked = liked - 1").eq("id", id).update();
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    updateLikeInRedis(key, userId, liked);
+                }
+            });
+        } else {
+            updateLikeInRedis(key, userId, liked);
         }
         return Result.ok();
+    }
+
+    private void updateLikeInRedis(String key, Long userId, boolean liked) {
+        if (liked) {
+            stringRedisTemplate.opsForZSet().add(key, userId.toString(), System.currentTimeMillis());
+        } else {
+            stringRedisTemplate.opsForZSet().remove(key, userId.toString());
+        }
     }
 
     @Override

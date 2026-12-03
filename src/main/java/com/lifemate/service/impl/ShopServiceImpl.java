@@ -19,6 +19,8 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.domain.geo.GeoReference;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.annotation.Resource;
 import java.util.ArrayList;
@@ -69,14 +71,27 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         }
         // 1. 先修改数据库
         updateById(shop);
-        // 2. 再删除缓存；删除失败时发送 RocketMQ 补偿消息（由 CacheDeleteListener 重试删除）
-        try {
-            stringRedisTemplate.delete(CACHE_SHOP_KEY + shop.getId());
-        } catch (Exception e) {
-            log.error("删除缓存失败，发送 RocketMQ 补偿消息，shopId={}", shop.getId(), e);
-            rocketMQTemplate.convertAndSend("cache-delete-topic", String.valueOf(shop.getId()));
+        // 2. 数据库事务提交后再删除缓存，避免并发读把旧数据回填
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    deleteShopCache(shop.getId());
+                }
+            });
+        } else {
+            deleteShopCache(shop.getId());
         }
         return Result.ok();
+    }
+
+    private void deleteShopCache(Long shopId) {
+        try {
+            stringRedisTemplate.delete(CACHE_SHOP_KEY + shopId);
+        } catch (Exception e) {
+            log.error("删除缓存失败，发送 RocketMQ 补偿消息，shopId={}", shopId, e);
+            rocketMQTemplate.convertAndSend("cache-delete-topic", String.valueOf(shopId));
+        }
     }
 
     @Override

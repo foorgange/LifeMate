@@ -80,9 +80,13 @@ public class CacheClient {
         String key = keyPrefix + id;
         // 1. 查缓存
         String json = stringRedisTemplate.opsForValue().get(key);
-        // 2. 缓存不存在：直接返回 null
+        // 2. 缓存不存在：回源数据库并重建逻辑过期缓存，避免冷启动返回“不存在”
         if (StrUtil.isBlank(json)) {
-            return null;
+            R fresh = dbFallback.apply(id);
+            if (fresh != null) {
+                this.setWithLogicalExpire(key, fresh, time, unit);
+            }
+            return fresh;
         }
         // 3. 反序列化并读取逻辑过期时间
         RedisData redisData = JSONUtil.toBean(json, RedisData.class);

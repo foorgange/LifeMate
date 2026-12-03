@@ -1,7 +1,6 @@
 package com.lifemate.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.lifemate.dto.Result;
 import com.lifemate.dto.UserDTO;
@@ -13,6 +12,9 @@ import com.lifemate.utils.RedisConstants;
 import com.lifemate.utils.UserHolder;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.annotation.Resource;
 import java.util.Collections;
@@ -32,28 +34,41 @@ public class FollowServiceImpl extends ServiceImpl<FollowMapper, Follow> impleme
     @Resource
     private IUserService userService;
 
+    @Resource
+    private FollowMapper followMapper;
+
     @Override
+    @Transactional
     public Result follow(Long followUserId, Boolean isFollow) {
         Long userId = UserHolder.getUser().getId();
         String key = RedisConstants.FOLLOW_KEY + userId;
+        boolean changed;
         if (isFollow) {
-            // 1. 关注：写库 + 把关注用户加入 Redis Set
-            Follow follow = new Follow();
-            follow.setFollowUserId(followUserId);
-            follow.setUserId(userId);
-            if (save(follow)) {
-                stringRedisTemplate.opsForSet().add(key, followUserId.toString());
-            }
+            changed = followMapper.insertIgnore(userId, followUserId) > 0;
         } else {
-            // 2. 取关：删库 + 从 Redis Set 移除
-            boolean removed = remove(new QueryWrapper<Follow>()
-                    .eq("user_id", userId)
-                    .eq("follow_user_id", followUserId));
-            if (removed) {
-                stringRedisTemplate.opsForSet().remove(key, followUserId.toString());
+            changed = followMapper.deleteByUserAndFollow(userId, followUserId) > 0;
+        }
+        if (changed) {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        updateFollowInRedis(key, followUserId, isFollow);
+                    }
+                });
+            } else {
+                updateFollowInRedis(key, followUserId, isFollow);
             }
         }
         return Result.ok();
+    }
+
+    private void updateFollowInRedis(String key, Long followUserId, boolean isFollow) {
+        if (isFollow) {
+            stringRedisTemplate.opsForSet().add(key, followUserId.toString());
+        } else {
+            stringRedisTemplate.opsForSet().remove(key, followUserId.toString());
+        }
     }
 
     @Override
